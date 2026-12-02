@@ -12,9 +12,14 @@ saved as <type>_<name>.json in JSON_DIR (see makeBBoxFromSitemap.sh).
 Every season page carries its show's full record, so show pages are only
 needed for shows with no season page. --missing-shows lists those.
 
+The sitemap can lag behind the API: a new season may be in its show's
+season list (and the API) days before its /season/ URL is in the sitemap.
+--missing-seasons lists those seasons' URLs so they can be fetched too.
+
 Usage:
     getBBoxFromAPI.py [-e ERRORS] URL_LIST JSON_DIR MOVIES_TXT SHOWS_TXT EPISODES_TXT
     getBBoxFromAPI.py --missing-shows URL_LIST JSON_DIR
+    getBBoxFromAPI.py --missing-seasons URL_LIST JSON_DIR
 """
 
 import argparse
@@ -230,6 +235,11 @@ def main():
         action="store_true",
         help="only list show URLs that no season page covers",
     )
+    parser.add_argument(
+        "--missing-seasons",
+        action="store_true",
+        help="only list URLs of seasons that shows list but the sitemap lacks",
+    )
     parser.add_argument("url_list", help="all_URLs file from the sitemap")
     parser.add_argument("json_dir", help="directory of <type>_<name>.json files")
     parser.add_argument("movies_txt", nargs="?")
@@ -239,7 +249,7 @@ def main():
         parser.print_help()
         sys.exit(1)
     args = parser.parse_args()
-    if not args.missing_shows and not (
+    if not (args.missing_shows or args.missing_seasons) and not (
         args.movies_txt and args.shows_txt and args.episodes_txt
     ):
         parser.error("MOVIES_TXT, SHOWS_TXT and EPISODES_TXT are required")
@@ -286,6 +296,25 @@ def main():
 
     def show_key(path):
         return path.rsplit("_", 1)[-1]
+
+    if args.missing_seasons:
+        # Compare by the ID at the end of the URL (/season/Grace_S1_10097327).
+        # Not by customId: for single-season "_FS_" shows it doesn't match the
+        # URL, and not by whole path: the sitemap drops characters the API keeps.
+        have = {show_key(path) for _, path in urls["season"]}
+        for _, _, item in season_items:
+            if not isinstance(item, dict):
+                continue
+            seasons = ((item.get("show") or {}).get("seasons") or {}).get("items", [])
+            for s in seasons:
+                spath = str(s.get("path", ""))
+                if not spath.startswith("/season/"):
+                    continue
+                key = show_key(spath)
+                if key not in have:
+                    have.add(key)
+                    print(SITE + "/us" + spath)
+        return
 
     if args.missing_shows:
         for url, path in urls["show"]:

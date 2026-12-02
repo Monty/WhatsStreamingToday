@@ -287,11 +287,23 @@ function fetchFromAPI() {
     rg -N '/us/(movie|season)/' "$SHOW_URLS" >"$WORK_DIR/api_urls.txt" || true
     fetchAPIPages "$WORK_DIR/api_urls.txt" "$dir"
 
-    python3 getBBoxFromAPI.py --missing-shows "$SHOW_URLS" "$dir" \
+    # The sitemap can lag behind the API. Also fetch seasons that a show's
+    # season list includes but the sitemap doesn't have yet. $SHOW_URLS itself
+    # is left alone so its diffs still show what the sitemap contains.
+    python3 getBBoxFromAPI.py --missing-seasons "$SHOW_URLS" "$dir" \
+        >"$WORK_DIR/api_seasons.txt"
+    if [ -s "$WORK_DIR/api_seasons.txt" ]; then
+        sed 's/^/==> Added season not in sitemap: /' "$WORK_DIR/api_seasons.txt" >>"$ERRORS"
+        fetchAPIPages "$WORK_DIR/api_seasons.txt" "$dir"
+    fi
+    local all_urls="$WORK_DIR/api_all_urls.txt"
+    cat "$SHOW_URLS" "$WORK_DIR/api_seasons.txt" >"$all_urls"
+
+    python3 getBBoxFromAPI.py --missing-shows "$all_urls" "$dir" \
         >"$WORK_DIR/api_shows.txt"
     fetchAPIPages "$WORK_DIR/api_shows.txt" "$dir"
 
-    python3 getBBoxFromAPI.py -e "$ERRORS" "$SHOW_URLS" "$dir" \
+    python3 getBBoxFromAPI.py -e "$ERRORS" "$all_urls" "$dir" \
         "$dir/movies.txt" "$dir/shows.txt" "$dir/episodes.txt"
     mv "$dir/movies.txt" "$TV_MOVIE_TXT"
     mv "$dir/shows.txt" "$TV_SHOW_TXT"
