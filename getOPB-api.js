@@ -326,7 +326,7 @@ async function scrapeShow(showURL, anomalies) {
       }
       if (lists[i].length === 0) {
         anomalies.push(
-          `==> 0 ${kind} in ${tab} season ${s.ordinal}: ${shortURL} '${title}'`,
+          `==> No ${kind} in ${tab} season ${s.ordinal}: ${shortURL} '${title}'`,
         );
       }
       out.push(...episodeLines(lists[i]));
