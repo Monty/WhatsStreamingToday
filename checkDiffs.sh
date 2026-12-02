@@ -35,18 +35,26 @@ waitUntil -k
 clear
 
 ./whatChanged "$ACORN_ANOMS_OLD" "$ACORN_ANOMS"
+printf -- "---\n"
+rg -Ni 'no episode|added|skipped' "$ACORN_ANOMS"
 waitUntil -k
 clear
 
 ./whatChanged "$BBOX_ANOMS_OLD" "$BBOX_ANOMS"
+printf -- "---\n"
+rg -Ni 'no episode|added|skipped' "$BBOX_ANOMS"
 waitUntil -k
 clear
 
 ./whatChanged "$MHZ_ANOMS_OLD" "$MHZ_ANOMS"
+rg -Ni 'no episode|added|skipped' "$MHZ_ANOMS"
+printf -- "---\n"
 waitUntil -k
 clear
 
 ./whatChanged "$OPB_ANOMS_OLD" "$OPB_ANOMS"
+printf -- "---\n"
+rg -Ni 'no episode|added|skipped' "$OPB_ANOMS"
 waitUntil -k
 clear
 
