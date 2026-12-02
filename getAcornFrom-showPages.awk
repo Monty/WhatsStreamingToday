@@ -13,7 +13,11 @@
 
 #   Field Names
 #        1 Title (link)    2 Seasons    3 Episodes    4 Duration    5 Description
-BEGIN { printf("BEGIN getAcornFrom-showPages.awk\n") > "/dev/stderr" }
+BEGIN {
+    printf("BEGIN getAcornFrom-showPages.awk\n") > "/dev/stderr"
+    # Live episode fetches allowed to fail before giving up on them (see getDataFromEpisode)
+    MAX_LIVE_FAILURES = 10
+}
 
 # Generic functions
 function clearShowVariables() {
@@ -200,13 +204,32 @@ function getDataFromEpisode(epFile, found) {
 
     if (epFile != "") close(epFile)
 
-    # Not in the cache (download failed, or run without EPISODES_DIR): fetch it live
-    cmd = "curl -s " episodeURL\
+    # Not in the cache (download failed, or run without EPISODES_DIR): fetch it live.
+    # Live fetches are one at a time, so stop trying after MAX_LIVE_FAILURES failures
+    # rather than spending hours on a night when acorn.tv isn't answering.
+    if (liveFailures >= MAX_LIVE_FAILURES) {
+        printf("==> Episode page not fetched: %s\n", shortEpisodeURL) >> ERRORS
+        return
+    }
+
+    cmd = "curl -s --connect-timeout 15 --max-time 45 " episodeURL\
         " | rg -m 3 '^ {8}<meta itemprop=\"description\"|^ {8}<meta itemprop=\"episodeNumber\"|^ {8}<meta itemprop=\"timeRequired\"'"
 
-    while ((cmd | getline episodeData) > 0) { processEpisodeLine() }
+    found = 0
+
+    while ((cmd | getline episodeData) > 0) {
+        processEpisodeLine()
+        found++
+    }
 
     close(cmd)
+
+    if (found == 0 && ++liveFailures == MAX_LIVE_FAILURES) {
+        printf(\
+            "==> %d episode pages failed to download; not fetching any more\n",
+            MAX_LIVE_FAILURES\
+        ) >> ERRORS
+    }
 }
 
 function wrapUpEpisode() {

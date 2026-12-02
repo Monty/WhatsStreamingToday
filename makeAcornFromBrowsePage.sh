@@ -63,9 +63,16 @@ if ! command -v curl >/dev/null; then
     exit 1
 fi
 
+# Never let a stalled connection hang the run: Acorn sometimes accepts a request
+# and then sends nothing. Every curl call below uses these limits (per transfer).
+CURL_TIMEOUTS=(--connect-timeout 15 --max-time 45)
+
+# Give up instead of grinding on for hours when Acorn is having a bad night
+MAX_SKIPPED_SHOWS=25
+
 # Make sure network is up and the Acorn TV site is reachable
 BROWSE_URL="https://acorn.tv/browse/all"
-if ! curl -o /dev/null -Isf $BROWSE_URL; then
+if ! curl "${CURL_TIMEOUTS[@]}" -o /dev/null -Isf $BROWSE_URL; then
     printf "${ERROR} $BROWSE_URL isn't available, or your network is down.\n"
     printf "        Try accessing $BROWSE_URL in your browser.\n"
     exit 1
@@ -125,9 +132,10 @@ rm -f $ALL_WORKING $ALL_TXT $ALL_SPREADSHEETS
 
 if [ ! -e "$SHOW_URLS" ]; then
     printf "==> Downloading new $SHOW_URLS\n"
-    curl -sS $BROWSE_URL | grep '<a itemprop="url"' |
+    curl -sS "${CURL_TIMEOUTS[@]}" $BROWSE_URL | grep '<a itemprop="url"' |
         sed -e 's+.*http+http+' -e 's+/">$++' |
-        rg -v -f rg_Acorn_skip.rgx | sort -f >"$SHOW_URLS"
+        rg -v -f rg_Acorn_skip.rgx | sort -f >"$SHOW_URLS.tmp"
+    mv "$SHOW_URLS.tmp" "$SHOW_URLS"
 else
     printf "==> Using existing $SHOW_URLS\n"
 fi
@@ -164,7 +172,7 @@ while read -r url; do
     [ -z "$url" ] && continue
     printf 'url = "%s"\noutput = "%s/%s.html"\n' "$url" "$PAGES_DIR" "$(basename "$url")"
 done <"$SHOW_URLS" >"$SHOW_CONFIG"
-curl -sS --fail --parallel --parallel-max "$PARALLEL" \
+curl -sS --fail "${CURL_TIMEOUTS[@]}" --parallel --parallel-max "$PARALLEL" \
     -w '%{http_code} %{url_effective}\n' -K "$SHOW_CONFIG" >"$SHOW_STATUS" || true
 
 # Print the reason a downloaded show page is unusable, or nothing if it's good
@@ -181,6 +189,7 @@ function pageProblem() {
 }
 
 GOOD_PAGES=()
+SKIPPED_SHOWS=0
 while read -r url; do
     [ -z "$url" ] && continue
     # Name each page after its show (e.g. wisting.html) so any prettier errors identify the show
@@ -190,11 +199,19 @@ while read -r url; do
         # Parallel fetches occasionally get a cut-off HTTP/2 stream; retry once, on its own
         sleep 1
         rm -f "$page"
-        curl -sS --fail -w '%{http_code} %{url_effective}\n' -o "$page" "$url" >>"$SHOW_STATUS" || true
+        curl -sS --fail "${CURL_TIMEOUTS[@]}" -w '%{http_code} %{url_effective}\n' \
+            -o "$page" "$url" >>"$SHOW_STATUS" || true
         problem="$(pageProblem "$url" "$page")"
     fi
     if [ -n "$problem" ]; then
         skipPage "$url" "$problem"
+        SKIPPED_SHOWS=$((SKIPPED_SHOWS + 1))
+        if [ "$SKIPPED_SHOWS" -gt "$MAX_SKIPPED_SHOWS" ]; then
+            printf "${ERROR} More than $MAX_SKIPPED_SHOWS show pages failed -- acorn.tv seems to be having problems.\n" >&2
+            printf "        Try again later, when a few show pages load quickly in your browser.\n" >&2
+            printf "==> Gave up: more than $MAX_SKIPPED_SHOWS show pages failed to download\n" >>"$ERRORS"
+            exit 1
+        fi
         continue
     fi
     GOOD_PAGES+=("$page")
@@ -230,7 +247,8 @@ awk '/^ {16}<a href="https:\/\/acorn.tv\// || /^ {18}href="https:\/\/acorn.tv\//
             printf("url = \"%s\"\noutput = \"%s/%s.html\"\n", url, dir, file)
         }
     }' dir="$EPISODES_DIR" "$PRETTY" >"$PAGES_DIR/episodes.cfg"
-curl -s --retry 2 --parallel --parallel-max "$PARALLEL" -K "$PAGES_DIR/episodes.cfg" || true
+curl -s "${CURL_TIMEOUTS[@]}" --retry 2 --retry-max-time 90 \
+    --parallel --parallel-max "$PARALLEL" -K "$PAGES_DIR/episodes.cfg" || true
 
 awk -v ERRORS="$ERRORS" -v RAW_TITLES="$RAW_TITLES" -v EPISODE_URLS="$EPISODE_URLS" \
     -v DURATION="$DURATION" -v SHORT_SPREADSHEET="$SHORT_SPREADSHEET" \
