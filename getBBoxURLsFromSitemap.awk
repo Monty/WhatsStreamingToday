@@ -9,5 +9,10 @@
     split($0, fld, "\"")
     url = fld[6]
     sub(/britbox.com\/ca\//, "britbox.com/us/", url)
+
+    # Skip BritBox's "Coming Soon" pseudo-show of 1-minute trailers
+    # https://www.britbox.com/us/show/Coming_Soon_p05b5z8m
+    if (url ~ /\/(show|season|episode|movie)\/Coming_Soon_/) { next }
+
     print url
 }
