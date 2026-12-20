@@ -1,9 +1,9 @@
 #### Requirements
 
 The scripts run on **macOS** only. They need **curl**, **perl**, **awk**,
-**python3** (standard library only), **node**, and
-[ripgrep](https://crates.io/crates/ripgrep) (**rg**).
-**timeAllScripts.sh** also needs [sd](https://crates.io/crates/sd) and
+**python3** (standard library only), **node**,
+[prettier](https://prettier.io), [ripgrep](https://crates.io/crates/ripgrep)
+(**rg**), [sd](https://crates.io/crates/sd), and
 [zet](https://crates.io/crates/zet).
 
 **required_files.txt** lists the files each top-level script needs. Source it
