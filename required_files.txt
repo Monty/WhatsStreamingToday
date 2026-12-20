@@ -47,6 +47,7 @@ rg_problems.rgx
 
 OPB_FILES="
 makeOPB.sh
+getOPB-api.js
 PBS-only.csv
 processOPB-raw_data.awk
 saveTodaysOPBFiles.sh

@@ -165,13 +165,9 @@ rm -f $ALL_WORKING $ALL_TXT $ALL_SPREADSHEETS
 # Print header for possible errors from processing shows
 printf "### Possible anomalies from processing shows are listed below.\n\n" >"$ERRORS"
 
-# Make sure we are logged in for the next few hours
-# This contains your OPB login and password so don't put it in git
-# node save_password-02.js
-
 if [ ! -e "$SHOW_URLS" ]; then
     printf "==> Downloading new $SHOW_URLS\n"
-    # getOPB-FranchiseURLs.js appends to $SHOW_URLS
+    # getURLsFrom (getOPB-api.js --franchise) appends to $SHOW_URLS
     getURLsFrom "https://www.pbs.org/franchise/walter-presents/"
     getURLsFrom "https://www.pbs.org/franchise/masterpiece/"
     # Add URLs from PBS-only.csv making sure none are duplicates
