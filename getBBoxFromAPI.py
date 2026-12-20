@@ -16,6 +16,11 @@ The sitemap can lag behind the API: a new season may be in its show's
 season list (and the API) days before its /season/ URL is in the sitemap.
 --missing-seasons lists those seasons' URLs so they can be fetched too.
 
+Episodes that can't be watched yet are left out, so they show up as new on
+the day they become available. The API marks them with a future
+customFields.AvailabilityDate (e.g. "Premier access January 1"). A season
+whose episodes are all upcoming is also left out of its show's season list.
+
 Usage:
     getBBoxFromAPI.py [-e ERRORS] URL_LIST JSON_DIR MOVIES_TXT SHOWS_TXT EPISODES_TXT
     getBBoxFromAPI.py --missing-shows URL_LIST JSON_DIR
@@ -25,6 +30,7 @@ Usage:
 import argparse
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 SITE = "https://www.britbox.com"
@@ -52,6 +58,26 @@ def plain(line):
     if line.endswith(" ") and not line.endswith(": "):
         line = line.rstrip(" ")
     return line
+
+
+# timezone.utc and the "Z" replace keep this working on Apple's
+# /usr/bin/python3 (3.9) too; datetime.UTC and parsing "Z" need 3.11.
+NOW = datetime.now(timezone.utc)  # noqa: UP017
+
+
+def upcoming_date(episode):
+    """The episode's AvailabilityDate (YYYY-MM-DD, UTC) if it is still in the
+    future, else None. Episodes that can be watched now have no date."""
+    when = (episode.get("customFields") or {}).get("AvailabilityDate")
+    if not when:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(when).replace("Z", "+00:00"))  # noqa: FURB162
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)  # noqa: UP017
+    return dt.date().isoformat() if dt > NOW else None
 
 
 MISSING = object()  # no file: the download failed and was already logged
@@ -97,8 +123,11 @@ def credit_lines(out, credits):
         out.append("character_name: " + esc(c.get("character", "")))
 
 
-def season_lines(out, seasons):
+def season_lines(out, seasons, upcoming=frozenset()):
+    """upcoming: ids of seasons whose episodes are all still to come."""
     for s in by_id_desc(seasons):
+        if str(s.get("id")) in upcoming:
+            continue
         out.append("itemType: season")
         out.append("seasonKey: " + esc(s["id"]))
         if s.get("title"):
@@ -118,12 +147,15 @@ def season_lines(out, seasons):
             out.append("customId: " + esc(s["customId"]))
 
 
-def show_seasons_header(out, show_id, seasons_obj):
-    """show_showId / numberOfSeasons / --EOS-- then the season list."""
+def show_seasons_header(out, show_id, seasons_obj, upcoming=frozenset()):
+    """show_showId / numberOfSeasons / --EOS-- then the season list,
+    leaving out seasons that are all still to come."""
+    items = seasons_obj.get("items", [])
+    skipped = sum(1 for s in items if str(s.get("id")) in upcoming)
     out.append("show_showId: " + esc(show_id))
-    out.append("numberOfSeasons: " + num(seasons_obj.get("size", 0)))
+    out.append("numberOfSeasons: " + num(seasons_obj.get("size", 0) - skipped))
     out.append("--EOS--")
-    season_lines(out, seasons_obj.get("items", []))
+    season_lines(out, items, upcoming)
 
 
 def movie_block(url, item):
@@ -153,7 +185,7 @@ def movie_block(url, item):
     return out
 
 
-def show_block(url, item, warn):
+def show_block(url, item, warn, upcoming=frozenset()):
     """item is a show record: from a season page (preferred, it includes the
     season list) or from the show page itself."""
     out = [
@@ -169,13 +201,13 @@ def show_block(url, item, warn):
     credit_lines(out, item.get("credits"))
     seasons_obj = item.get("seasons")
     if seasons_obj:
-        show_seasons_header(out, item["id"], seasons_obj)
+        show_seasons_header(out, item["id"], seasons_obj, upcoming)
     else:
         warn("==> No seasons found for " + url)
     return out
 
 
-def season_block(url, item, warn):
+def season_block(url, item, warn, upcoming=frozenset()):
     show = item.get("show") or {}
     out = [
         "--BOS--",
@@ -183,14 +215,19 @@ def season_block(url, item, warn):
         "showTitle: " + show.get("title", ""),
         "showDescription: " + show.get("shortDescription", ""),
     ]
-    season_lines(out, (show.get("seasons") or {}).get("items", []))
+    season_lines(out, (show.get("seasons") or {}).get("items", []), upcoming)
 
     episodes = item.get("episodes") or {}
     paging = episodes.get("paging") or {}
     if paging.get("total", 1) > 1:
         warn(f"==> Only page 1 of {paging['total']} of episodes in {url}")
 
+    skipped_dates = []
     for e in by_id_desc(episodes.get("items", [])):
+        when = upcoming_date(e)
+        if when:
+            skipped_dates.append(when)
+            continue
         out.append("--BOE--")
         out.append("itemType: episode")
         if e.get("title"):
@@ -222,6 +259,12 @@ def season_block(url, item, warn):
         if e.get("customId"):
             out.append("customId: " + esc(e["customId"]))
             out.append("--EOE--")
+    if skipped_dates:
+        n = len(skipped_dates)
+        warn(
+            f"==> Skipped {n} upcoming episode{'s' if n != 1 else ''}"
+            f" (available {min(skipped_dates)}) in {url}"
+        )
     return out
 
 
@@ -294,6 +337,15 @@ def main():
     for key, show in by_season_id.items():
         shows_from_seasons.setdefault(key, show)
 
+    # Seasons whose episodes are all still to come, by season id
+    upcoming = set()
+    for _, _, item in season_items:
+        if not isinstance(item, dict):
+            continue
+        eps = (item.get("episodes") or {}).get("items", [])
+        if eps and all(upcoming_date(e) for e in eps):
+            upcoming.add(str(item.get("id")))
+
     def show_key(path):
         return path.rsplit("_", 1)[-1]
 
@@ -349,13 +401,13 @@ def main():
         args.shows_txt,
         "show",
         [(u, p, show_item(p)) for u, p in urls["show"]],
-        lambda u, it: show_block(u, it, warn),
+        lambda u, it: show_block(u, it, warn, upcoming),
     )
     write(
         args.episodes_txt,
         "season",
         season_items,
-        lambda u, it: season_block(u, it, warn),
+        lambda u, it: season_block(u, it, warn, upcoming),
     )
 
     if messages:

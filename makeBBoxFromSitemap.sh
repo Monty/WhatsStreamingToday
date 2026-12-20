@@ -287,6 +287,21 @@ function fetchFromAPI() {
     rg -N '/us/(movie|season)/' "$SHOW_URLS" >"$WORK_DIR/api_urls.txt" || true
     fetchAPIPages "$WORK_DIR/api_urls.txt" "$dir"
 
+    # Stop if most downloads failed (e.g. HTTP 403 when BritBox's firewall
+    # rate-limits us after back-to-back runs). Carrying on would write empty
+    # tv_*.txt files that a rerun today would then reuse as "existing".
+    local total failed
+    total=$(wc -l <"$WORK_DIR/api_urls.txt")
+    failed=$(wc -l <"$WORK_DIR/api_urls.txt.failed" 2>/dev/null || echo 0)
+    if [ "$failed" -gt 0 ] && [ $((failed * 10)) -gt "$total" ]; then
+        {
+            printf "==> Stopped: %d of %d API downloads failed.\n" "$failed" "$total"
+            printf "    HTTP 403 means BritBox is blocking this machine for a while.\n"
+            printf "    Wait an hour or so, then rerun.\n"
+        } | tee -a "$ERRORS" >&2
+        exit 1
+    fi
+
     # The sitemap can lag behind the API. Also fetch seasons that a show's
     # season list includes but the sitemap doesn't have yet. $SHOW_URLS itself
     # is left alone so its diffs still show what the sitemap contains.
